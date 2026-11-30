@@ -2,7 +2,17 @@
 
 A scheduled Lambda that finds idle SageMaker notebooks and endpoints, estimates what they cost, and applies a small tag-based policy: stop what is clearly disposable, escalate what is expensive in production, never touch what is critical. Terraform, Python 3.12, 31 tests, GitHub Actions with OIDC.
 
-Every number in this README can be checked in the repository.
+## AWS dry-run and estimated savings
+
+I tested SagePulse on a personal AWS account in Stockholm (`eu-north-1`) on November 29, 2026. The 15-minute test used one `ml.t3.medium` notebook and one `ml.m5.large` real-time endpoint. A manual Lambda invocation returned `dry_run: true`, `stop_skipped: 1`, and `monitor: 1`. The endpoint doubled the sample input, and I stopped the notebook manually after the test.
+
+![Excerpt from the live SagePulse dry-run logs and Lambda response](docs/evidence/sagepulse-dry-run.png)
+
+![AWS notebook status before and after the manual stop, and the endpoint response](docs/evidence/sagepulse-aws-results.png)
+
+**Estimated savings per notebook.** The AWS public on-demand rate used for this example was **$0.052/hour** for an `ml.t3.medium` notebook instance in Stockholm. If a team avoids **40 hours of idle runtime per week**, the estimated compute savings are **40 × $0.052 = $2.08 per week**, or **$8.32 over four weeks**. This is a scenario estimate before discounts and excludes storage. [AWS SageMaker AI pricing](https://aws.amazon.com/sagemaker/ai/pricing/)
+
+The test verified the dry-run decision path. CloudWatch returned no notebook CPU datapoints for the queried window, and the current policy treated missing data as idle. Verified inactivity and realized savings require activity data and a billing comparison. The demo Lambda had no SNS topic configured, so the evidence is from logs and API responses.
 
 ---
 
@@ -28,7 +38,7 @@ Nobody sees this on the bill because SageMaker shows up as one line. And a gener
 | `AutoStop=true` (endpoint) | yes | > threshold | email "idle endpoint" — endpoints are never deleted automatically |
 | anything else | — | — | log line only, no email |
 
-5. Ship with `DRY_RUN=true`: every decision is logged and emailed with a `[DRY_RUN]` prefix, nothing is stopped, until an operator flips the variable.
+5. Ship with `DRY_RUN=true`. SagePulse logs the decisions and prefixes eligible notification subjects with `[DRY_RUN]` when SNS is configured. Stopping a notebook requires an operator to disable dry-run and a resource to meet the policy conditions.
 
 Auto-stop is **opt-in** (`AutoStop=true`) and restricted to notebooks. The default behaviour of the platform on a resource it knows nothing about is to do nothing and say nothing. That is deliberate: the previous version emailed "monitoring only" for every resource every four hours, and people stopped reading.
 
@@ -90,7 +100,7 @@ Invoking the Lambda by hand returns a decision summary, e.g. `{"statusCode": 200
 ## Known limits
 
 - The cost figure is an on-demand price table × 730 h, not the bill. Savings Plans, spot and regional price differences are not reflected. The email says when a fallback price was used.
-- A notebook with no CloudWatch datapoints in 24 h is treated as idle. That is correct for a running-but-unused instance, and also what you get for the first hour after a start; the cost threshold and the `AutoStop` opt-in keep that from mattering.
+- A notebook with no CloudWatch CPU datapoints in the configured window is treated as idle. Missing telemetry can trigger a stop recommendation even when inactivity has not been verified.
 - Only notebook instances and real-time endpoints are covered. Studio apps, training jobs and batch transform are not scanned.
 - Single account, single region.
 
